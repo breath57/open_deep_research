@@ -1,0 +1,166 @@
+# Open Deep Research - LLM 配置文件
+# 此文件配置了不同场景使用的大语言模型
+
+# LLM 提供商配置
+providers:
+  # 硅基流动配置（国内可用）
+  siliconflow:
+    base_url: "https://api.siliconflow.cn/v1"
+    api_key_env: "sk-coaqgplfhtiqsagrebyjvimyavyfcibcrbrxbgoeikvpxjtf"  # 环境变量名称
+    models:
+      # DeepSeek 系列模型
+      deepseek_v3: "deepseek-ai/DeepSeek-V3"
+      deepseek_chat: "deepseek-ai/DeepSeek-V2.5"
+      deepseek_coder: "deepseek-ai/DeepSeek-Coder-V2-Instruct"
+      # Qwen 系列模型
+      qwen_max: "Qwen/Qwen2.5-72B-Instruct"
+      qwen_plus: "Qwen/Qwen2.5-32B-Instruct"
+      qwen_turbo: "Qwen/Qwen2.5-14B-Instruct"
+      qwen_mini: "Qwen/Qwen2.5-7B-Instruct"
+      # 其他模型
+      glm4: "THUDM/glm-4-9b-chat"
+      yi_large: "01-ai/Yi-1.5-34B-Chat"
+      
+  # OpenAI 配置（需要国际网络）
+  openai:
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+    models:
+      gpt4: "gpt-4.1"
+      gpt4_mini: "gpt-4.1-mini"
+      gpt5: "gpt-5"
+      
+  # Anthropic 配置（需要国际网络）
+  anthropic:
+    api_key_env: "ANTHROPIC_API_KEY"
+    models:
+      claude_sonnet: "claude-sonnet-4-20250514"
+      claude_opus: "claude-opus-4-20250514"
+
+# 默认提供商（siliconflow 适合国内使用）
+default_provider: "siliconflow"
+
+# 不同场景的模型配置
+scenarios:
+  # 摘要总结场景 - 用于总结搜索结果和网页内容
+  summarization:
+    provider: "siliconflow"
+    model: "qwen_turbo"  # 使用 Qwen2.5-14B，速度快且效果好
+    max_tokens: 8192
+    temperature: 0.3
+    description: "用于总结 Tavily 搜索结果和网页内容，需要快速且准确"
+    
+  # 研究场景 - 用于主研究代理，需要强大的推理能力
+  research:
+    provider: "siliconflow"
+    model: "deepseek_v3"  # 使用 DeepSeek-V3，推理能力最强
+    max_tokens: 10000
+    temperature: 0.5
+    description: "用于研究代理，负责规划研究策略和执行深度研究"
+    
+  # 压缩场景 - 用于压缩研究发现
+  compression:
+    provider: "siliconflow"
+    model: "qwen_plus"  # 使用 Qwen2.5-32B，平衡性能和质量
+    max_tokens: 8192
+    temperature: 0.3
+    description: "用于压缩子代理的研究发现，提取关键信息"
+    
+  # 最终报告场景 - 用于撰写最终研究报告
+  final_report:
+    provider: "siliconflow"
+    model: "deepseek_v3"  # 使用 DeepSeek-V3，写作质量最高
+    max_tokens: 16000
+    temperature: 0.6
+    description: "用于撰写最终研究报告，需要优秀的写作能力"
+
+# 高级配置（可选）
+advanced:
+  # 结构化输出重试次数
+  max_structured_output_retries: 3
+  
+  # 是否允许向用户澄清问题
+  allow_clarification: true
+  
+  # 最大并发研究单元数
+  max_concurrent_research_units: 5
+  
+  # 最大研究迭代次数
+  max_researcher_iterations: 6
+  
+  # 最大工具调用次数
+  max_react_tool_calls: 10
+  
+  # 网页内容最大字符长度
+  max_content_length: 50000
+
+# 搜索 API 配置
+search:
+  # 默认搜索引擎: tavily, anthropic, openai, none
+  default_api: "tavily"
+  
+  # Tavily 配置
+  tavily:
+    api_key_env: "TAVILY_API_KEY"
+    max_results: 5
+    topic: "general"  # general, news, finance
+
+# 备用配置方案（可以快速切换）
+profiles:
+  # 经济模式 - 使用较小的模型以降低成本
+  economy:
+    summarization:
+      provider: "siliconflow"
+      model: "qwen_mini"
+      max_tokens: 4096
+    research:
+      provider: "siliconflow"
+      model: "qwen_plus"
+      max_tokens: 8192
+    compression:
+      provider: "siliconflow"
+      model: "qwen_turbo"
+      max_tokens: 4096
+    final_report:
+      provider: "siliconflow"
+      model: "qwen_plus"
+      max_tokens: 10000
+      
+  # 高性能模式 - 使用最强的模型
+  performance:
+    summarization:
+      provider: "siliconflow"
+      model: "qwen_plus"
+      max_tokens: 8192
+    research:
+      provider: "siliconflow"
+      model: "deepseek_v3"
+      max_tokens: 16000
+    compression:
+      provider: "siliconflow"
+      model: "deepseek_v3"
+      max_tokens: 10000
+    final_report:
+      provider: "siliconflow"
+      model: "deepseek_v3"
+      max_tokens: 20000
+      
+  # 混合模式 - 对于有国际网络的用户，可以混用不同提供商
+  hybrid:
+    summarization:
+      provider: "openai"
+      model: "gpt4_mini"
+      max_tokens: 8192
+    research:
+      provider: "siliconflow"
+      model: "deepseek_v3"
+      max_tokens: 10000
+    compression:
+      provider: "openai"
+      model: "gpt4"
+      max_tokens: 8192
+    final_report:
+      provider: "openai"
+      model: "gpt4"
+      max_tokens: 10000
+

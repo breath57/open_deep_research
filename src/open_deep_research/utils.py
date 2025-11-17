@@ -27,11 +27,14 @@ from langchain_core.tools import (
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.config import get_store
 from mcp import McpError
+from openai import RateLimitError
 from tavily import AsyncTavilyClient
 
 from open_deep_research.configuration import Configuration, SearchAPI
 from open_deep_research.prompts import summarize_webpage_prompt
 from open_deep_research.state import ResearchComplete, Summary
+from open_deep_research.llm_factory import LLMFactory
+from open_deep_research.config_loader import config_loader
 
 ##########################
 # Tavily Search Tool Utils
@@ -83,13 +86,20 @@ async def tavily_search(
     
     # Initialize summarization model with retry logic
     model_api_key = get_api_key_for_model(configurable.summarization_model, config)
-    summarization_model = init_chat_model(
-        model=configurable.summarization_model,
+    summarization_model = create_model_from_config(
+        model_string=configurable.summarization_model,
         max_tokens=configurable.summarization_model_max_tokens,
         api_key=model_api_key,
         tags=["langsmith:nostream"]
     ).with_structured_output(Summary).with_retry(
-        stop_after_attempt=configurable.max_structured_output_retries
+        stop_after_attempt=configurable.max_structured_output_retries,
+        retry_if_exception_type=(RateLimitError,),
+        exponential_jitter_params={
+            "initial": 7,
+            "max": 60,
+            "exp_base": 2,
+            "jitter": 5
+        }
     )
     
     # Step 4: Create summarization tasks (skip empty content)
@@ -890,14 +900,23 @@ def get_config_value(value):
         return value.value
 
 def get_api_key_for_model(model_name: str, config: RunnableConfig):
-    """Get API key for a specific model from environment or config."""
+    """Get API key for a specific model from environment or config.
+    
+    支持的提供商前缀：
+    - siliconflow: 硅基流动
+    - openai: OpenAI
+    - anthropic: Anthropic Claude
+    - google: Google
+    """
     should_get_from_config = os.getenv("GET_API_KEYS_FROM_CONFIG", "false")
     model_name = model_name.lower()
     if should_get_from_config.lower() == "true":
         api_keys = config.get("configurable", {}).get("apiKeys", {})
         if not api_keys:
             return None
-        if model_name.startswith("openai:"):
+        if model_name.startswith("siliconflow:"):
+            return api_keys.get("SILICONFLOW_API_KEY")
+        elif model_name.startswith("openai:"):
             return api_keys.get("OPENAI_API_KEY")
         elif model_name.startswith("anthropic:"):
             return api_keys.get("ANTHROPIC_API_KEY")
@@ -905,7 +924,9 @@ def get_api_key_for_model(model_name: str, config: RunnableConfig):
             return api_keys.get("GOOGLE_API_KEY")
         return None
     else:
-        if model_name.startswith("openai:"): 
+        if model_name.startswith("siliconflow:"):
+            return os.getenv("SILICONFLOW_API_KEY")
+        elif model_name.startswith("openai:"): 
             return os.getenv("OPENAI_API_KEY")
         elif model_name.startswith("anthropic:"):
             return os.getenv("ANTHROPIC_API_KEY")
@@ -923,3 +944,68 @@ def get_tavily_api_key(config: RunnableConfig):
         return api_keys.get("TAVILY_API_KEY")
     else:
         return os.getenv("TAVILY_API_KEY")
+
+def create_model_from_config(
+    model_string: str,
+    max_tokens: Optional[int] = None,
+    api_key: Optional[str] = None,
+    **kwargs
+) -> BaseChatModel:
+    """从配置字符串创建模型实例，支持硅基流动和其他提供商.
+    
+    Args:
+        model_string: 模型配置字符串（格式：provider:model）
+        max_tokens: 最大输出 token 数
+        api_key: API 密钥
+        **kwargs: 其他参数
+        
+    Returns:
+        BaseChatModel: 初始化的模型实例
+    """
+    import logging
+    logger = logging.getLogger(__name__)
+    
+    logger.info(f"Creating model from config: {model_string}")
+    model_string_lower = model_string.lower()
+    
+    # 检查是否是硅基流动模型
+    if model_string_lower.startswith("siliconflow:"):
+        # 从配置字符串中提取模型名称
+        model_name = model_string.split(":", 1)[1]
+        logger.info(f"Using SiliconFlow provider with model: {model_name}")
+        
+        # 获取 base_url
+        try:
+            yaml_config = config_loader.get_config()
+            provider_config = yaml_config.providers.get("siliconflow")
+            base_url = provider_config.base_url if provider_config else None
+        except Exception as e:
+            logger.warning(f"Failed to load YAML config: {e}")
+            base_url = None
+        
+        # 如果没有从配置获取到，尝试从环境变量获取
+        if not base_url:
+            base_url = os.getenv("SILICONFLOW_API_BASE_URL", "https://api.siliconflow.cn/v1")
+        
+        logger.info(f"Using base_url: {base_url}")
+        
+        # 使用 LLM 工厂创建硅基流动模型
+        return LLMFactory.create_llm(
+            provider="siliconflow",
+            model=model_name,
+            max_tokens=max_tokens,
+            api_key=api_key,
+            base_url=base_url,
+            **kwargs
+        )
+    else:
+        # 使用原有的 init_chat_model 方法
+        logger.info(f"Using init_chat_model for: {model_string}")
+        params = {
+            "model": model_string,
+            "api_key": api_key,
+        }
+        if max_tokens:
+            params["max_tokens"] = max_tokens
+        params.update(kwargs)
+        return init_chat_model(**params)

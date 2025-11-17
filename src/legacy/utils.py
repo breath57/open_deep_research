@@ -2,6 +2,7 @@ import os
 import asyncio
 import json
 import datetime
+from openai import RateLimitError
 import requests
 import random 
 import concurrent
@@ -1555,7 +1556,16 @@ async def summarize_webpage(model: BaseChatModel, webpage_content: str) -> str:
                 "cache_control": {"type": "ephemeral", "ttl": "1h"}
             }]
 
-        summary = await model.with_structured_output(Summary).with_retry(stop_after_attempt=2).ainvoke([
+        summary = await model.with_structured_output(Summary).with_retry(
+            stop_after_attempt=3,
+            retry_if_exception_type=(RateLimitError,),
+            exponential_jitter_params={
+                "initial": 7,
+                "max": 60,
+                "exp_base": 2,
+                "jitter": 5
+            }
+        ).ainvoke([
             {"role": "system", "content": SUMMARIZATION_PROMPT.format(webpage_content=webpage_content)},
             {"role": "user", "content": user_input_content},
         ])

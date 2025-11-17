@@ -1,6 +1,7 @@
 """Main LangGraph implementation for the Deep Research agent."""
 
 import asyncio
+import os
 from typing import Literal
 
 from langchain.chat_models import init_chat_model
@@ -15,6 +16,7 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
+from openai import RateLimitError
 
 from open_deep_research.configuration import (
     Configuration,
@@ -41,6 +43,7 @@ from open_deep_research.state import (
 )
 from open_deep_research.utils import (
     anthropic_websearch_called,
+    create_model_from_config,
     get_all_tools,
     get_api_key_for_model,
     get_model_token_limit,
@@ -52,10 +55,52 @@ from open_deep_research.utils import (
     think_tool,
 )
 
+# 加载配置
+from open_deep_research.config_loader import config_loader
+loaded_config = config_loader.load_config()
+# 检查yaml配置文件是否加载成功
+if (scenario_config := config_loader.get_scenario_config("summarization")) is not None:
+    print(f"yaml配置文件加载成功: {scenario_config}")
+else:
+    print("yaml配置文件加载失败")
+    exit(1)
+
+from dotenv import load_dotenv
+load_dotenv()
+assert os.getenv("SILICONFLOW_API_KEY"), "SILICONFLOW_API_KEY is not set"
+assert os.getenv("TAVILY_API_KEY"), "TAVILY_API_KEY is not set"
+
+print(f"SILICONFLOW_API_KEY: {os.getenv('SILICONFLOW_API_KEY')}")
+
 # Initialize a configurable model that we will use throughout the agent
+# Note: This is only used as a fallback for non-siliconflow models
 configurable_model = init_chat_model(
     configurable_fields=("model", "max_tokens", "api_key"),
 )
+
+def get_configured_model(model_config: dict):
+    """获取配置好的模型实例，支持硅基流动和其他提供商.
+    
+    Args:
+        model_config: 模型配置字典，包含 model, max_tokens, api_key 等
+        
+    Returns:
+        配置好的模型实例
+    """
+    model_string = model_config.get("model", "")
+    
+    # 检查是否是硅基流动模型（必须先通过我们的工厂创建，避免 init_chat_model 误判）
+    if model_string.lower().startswith("siliconflow:"):
+        # 直接使用 create_model_from_config，不要通过 init_chat_model
+        return create_model_from_config(
+            model_string=model_config["model"],
+            max_tokens=model_config.get("max_tokens"),
+            api_key=model_config.get("api_key"),
+            tags=model_config.get("tags", [])
+        )
+    else:
+        # 使用原有的 configurable_model（适用于 OpenAI、Anthropic 等）
+        return configurable_model.with_config(model_config)
 
 async def clarify_with_user(state: AgentState, config: RunnableConfig) -> Command[Literal["write_research_brief", "__end__"]]:
     """Analyze user messages and ask clarifying questions if the research scope is unclear.
@@ -70,28 +115,50 @@ async def clarify_with_user(state: AgentState, config: RunnableConfig) -> Comman
     Returns:
         Command to either end with a clarifying question or proceed to research brief
     """
+    import logging
+    logger = logging.getLogger(__name__)
+    
     # Step 1: Check if clarification is enabled in configuration
     configurable = Configuration.from_runnable_config(config)
+    logger.info(f"clarify_with_user - research_model: {configurable.research_model}")
+    
     if not configurable.allow_clarification:
         # Skip clarification step and proceed directly to research
         return Command(goto="write_research_brief")
     
     # Step 2: Prepare the model for structured clarification analysis
     messages = state["messages"]
+    api_key = get_api_key_for_model(configurable.research_model, config)
+    logger.info(f"clarify_with_user - got api_key: {api_key[:10] if api_key else None}...")
+    
     model_config = {
         "model": configurable.research_model,
         "max_tokens": configurable.research_model_max_tokens,
-        "api_key": get_api_key_for_model(configurable.research_model, config),
+        "api_key": api_key,
         "tags": ["langsmith:nostream"]
     }
+    logger.info(f"clarify_with_user - model_config: {model_config}")
     
+    
+    print(f"################: clarification_model_config: {model_config}")
+
     # Configure model with structured output and retry logic
     clarification_model = (
-        configurable_model
+        get_configured_model(model_config)
         .with_structured_output(ClarifyWithUser)
-        .with_retry(stop_after_attempt=configurable.max_structured_output_retries)
-        .with_config(model_config)
+        .with_retry(
+            stop_after_attempt=configurable.max_structured_output_retries,
+            retry_if_exception_type=(RateLimitError,),
+            exponential_jitter_params={
+                "initial": 7,
+                "max": 60,
+                "exp_base": 2,
+                "jitter": 5
+            }
+        )
     )
+
+    print(f"################: clarification_model: {clarification_model}")
     
     # Step 3: Analyze whether clarification is needed
     prompt_content = clarify_with_user_instructions.format(
@@ -140,10 +207,18 @@ async def write_research_brief(state: AgentState, config: RunnableConfig) -> Com
     
     # Configure model for structured research question generation
     research_model = (
-        configurable_model
+        get_configured_model(research_model_config)
         .with_structured_output(ResearchQuestion)
-        .with_retry(stop_after_attempt=configurable.max_structured_output_retries)
-        .with_config(research_model_config)
+        .with_retry(
+            stop_after_attempt=configurable.max_structured_output_retries,
+            retry_if_exception_type=(RateLimitError,),
+            exponential_jitter_params={
+                "initial": 7,
+                "max": 60,
+                "exp_base": 2,
+                "jitter": 5
+            }
+        )
     )
     
     # Step 2: Generate structured research brief from user messages
@@ -203,10 +278,18 @@ async def supervisor(state: SupervisorState, config: RunnableConfig) -> Command[
     
     # Configure model with tools, retry logic, and model settings
     research_model = (
-        configurable_model
+        get_configured_model(research_model_config)
         .bind_tools(lead_researcher_tools)
-        .with_retry(stop_after_attempt=configurable.max_structured_output_retries)
-        .with_config(research_model_config)
+        .with_retry(
+            stop_after_attempt=configurable.max_structured_output_retries,
+            retry_if_exception_type=(RateLimitError,),
+            exponential_jitter_params={
+                "initial": 7,
+                "max": 60,
+                "exp_base": 2,
+                "jitter": 5
+            }
+        )
     )
     
     # Step 2: Generate supervisor response based on current context
@@ -404,10 +487,18 @@ async def researcher(state: ResearcherState, config: RunnableConfig) -> Command[
     
     # Configure model with tools, retry logic, and settings
     research_model = (
-        configurable_model
+        get_configured_model(research_model_config)
         .bind_tools(tools)
-        .with_retry(stop_after_attempt=configurable.max_structured_output_retries)
-        .with_config(research_model_config)
+        .with_retry(
+            stop_after_attempt=configurable.max_structured_output_retries,
+            retry_if_exception_type=(RateLimitError,),
+            exponential_jitter_params={
+                "initial": 7,
+                "max": 60,
+                "exp_base": 2,
+                "jitter": 5
+            }
+        )
     )
     
     # Step 3: Generate researcher response with system context
@@ -524,12 +615,13 @@ async def compress_research(state: ResearcherState, config: RunnableConfig):
     """
     # Step 1: Configure the compression model
     configurable = Configuration.from_runnable_config(config)
-    synthesizer_model = configurable_model.with_config({
+    compression_model_config = {
         "model": configurable.compression_model,
         "max_tokens": configurable.compression_model_max_tokens,
         "api_key": get_api_key_for_model(configurable.compression_model, config),
         "tags": ["langsmith:nostream"]
-    })
+    }
+    synthesizer_model = get_configured_model(compression_model_config)
     
     # Step 2: Prepare messages for compression
     researcher_messages = state.get("researcher_messages", [])
@@ -647,7 +739,8 @@ async def final_report_generation(state: AgentState, config: RunnableConfig):
             )
             
             # Generate the final report
-            final_report = await configurable_model.with_config(writer_model_config).ainvoke([
+            writer_model = get_configured_model(writer_model_config)
+            final_report = await writer_model.ainvoke([
                 HumanMessage(content=final_report_prompt)
             ])
             
