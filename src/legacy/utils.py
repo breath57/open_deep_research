@@ -1560,7 +1560,7 @@ async def summarize_webpage(model: BaseChatModel, webpage_content: str) -> str:
             stop_after_attempt=3,
             retry_if_exception_type=(RateLimitError,),
             exponential_jitter_params={
-                "initial": 7,
+                "initial": 30,
                 "max": 60,
                 "exp_base": 2,
                 "jitter": 5

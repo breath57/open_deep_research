@@ -56,6 +56,7 @@ class YAMLConfig(BaseModel):
     
     providers: Dict[str, ProviderConfig]
     default_provider: str = "siliconflow"
+    language: str = Field(default="zh")
     scenarios: Dict[str, ScenarioConfig]
     advanced: AdvancedConfig = Field(default_factory=AdvancedConfig)
     search: SearchConfig = Field(default_factory=SearchConfig)

@@ -95,7 +95,7 @@ async def tavily_search(
         stop_after_attempt=configurable.max_structured_output_retries,
         retry_if_exception_type=(RateLimitError,),
         exponential_jitter_params={
-            "initial": 7,
+            "initial": 30,
             "max": 60,
             "exp_base": 2,
             "jitter": 5

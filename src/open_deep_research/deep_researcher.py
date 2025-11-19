@@ -21,15 +21,7 @@ from openai import RateLimitError
 from open_deep_research.configuration import (
     Configuration,
 )
-from open_deep_research.prompts import (
-    clarify_with_user_instructions,
-    compress_research_simple_human_message,
-    compress_research_system_prompt,
-    final_report_generation_prompt,
-    lead_researcher_prompt,
-    research_system_prompt,
-    transform_messages_into_research_topic_prompt,
-)
+
 from open_deep_research.state import (
     AgentInputState,
     AgentState,
@@ -57,7 +49,7 @@ from open_deep_research.utils import (
 
 # 加载配置
 from open_deep_research.config_loader import config_loader
-loaded_config = config_loader.load_config()
+config_loader.load_config()
 # 检查yaml配置文件是否加载成功
 if (scenario_config := config_loader.get_scenario_config("summarization")) is not None:
     print(f"yaml配置文件加载成功: {scenario_config}")
@@ -65,12 +57,30 @@ else:
     print("yaml配置文件加载失败")
     exit(1)
 
+# 初始化提示词加载器（根据配置的语言）
+from open_deep_research.i18n import initialize_prompts
+print(f'################: config_loader.get_config().language: {config_loader.get_config().language}')
+initialize_prompts(config_loader.get_config().language)
+
 from dotenv import load_dotenv
 load_dotenv()
 assert os.getenv("SILICONFLOW_API_KEY"), "SILICONFLOW_API_KEY is not set"
 assert os.getenv("TAVILY_API_KEY"), "TAVILY_API_KEY is not set"
 
 print(f"SILICONFLOW_API_KEY: {os.getenv('SILICONFLOW_API_KEY')}")
+
+
+# 提示词的导入，得在配置初始化之后
+from open_deep_research.prompts import (
+    clarify_with_user_instructions,
+    compress_research_simple_human_message,
+    compress_research_system_prompt,
+    final_report_generation_prompt,
+    lead_researcher_prompt,
+    research_system_prompt,
+    transform_messages_into_research_topic_prompt,
+)
+
 
 # Initialize a configurable model that we will use throughout the agent
 # Note: This is only used as a fallback for non-siliconflow models
@@ -150,7 +160,7 @@ async def clarify_with_user(state: AgentState, config: RunnableConfig) -> Comman
             stop_after_attempt=configurable.max_structured_output_retries,
             retry_if_exception_type=(RateLimitError,),
             exponential_jitter_params={
-                "initial": 7,
+                "initial": 30,
                 "max": 60,
                 "exp_base": 2,
                 "jitter": 5
@@ -213,7 +223,7 @@ async def write_research_brief(state: AgentState, config: RunnableConfig) -> Com
             stop_after_attempt=configurable.max_structured_output_retries,
             retry_if_exception_type=(RateLimitError,),
             exponential_jitter_params={
-                "initial": 7,
+                "initial": 30,
                 "max": 60,
                 "exp_base": 2,
                 "jitter": 5
@@ -284,7 +294,7 @@ async def supervisor(state: SupervisorState, config: RunnableConfig) -> Command[
             stop_after_attempt=configurable.max_structured_output_retries,
             retry_if_exception_type=(RateLimitError,),
             exponential_jitter_params={
-                "initial": 7,
+                "initial": 30,
                 "max": 60,
                 "exp_base": 2,
                 "jitter": 5
@@ -445,6 +455,10 @@ supervisor_builder.add_edge(START, "supervisor")  # Entry point to supervisor
 # Compile supervisor subgraph for use in main workflow
 supervisor_subgraph = supervisor_builder.compile()
 
+print(f'draw supervisor_subgraph graph')
+supervisor_subgraph.get_graph().draw_mermaid_png(output_file_path='./structure/supervisor_subgraph.png')
+print(f'draw supervisor_subgraph graph done')
+
 async def researcher(state: ResearcherState, config: RunnableConfig) -> Command[Literal["researcher_tools"]]:
     """Individual researcher that conducts focused research on specific topics.
     
@@ -493,7 +507,7 @@ async def researcher(state: ResearcherState, config: RunnableConfig) -> Command[
             stop_after_attempt=configurable.max_structured_output_retries,
             retry_if_exception_type=(RateLimitError,),
             exponential_jitter_params={
-                "initial": 7,
+                "initial": 30,
                 "max": 60,
                 "exp_base": 2,
                 "jitter": 5
@@ -684,6 +698,7 @@ researcher_builder = StateGraph(
     config_schema=Configuration
 )
 
+
 # Add researcher nodes for research execution and compression
 researcher_builder.add_node("researcher", researcher)                 # Main researcher logic
 researcher_builder.add_node("researcher_tools", researcher_tools)     # Tool execution handler
@@ -695,6 +710,10 @@ researcher_builder.add_edge("compress_research", END)      # Exit point after co
 
 # Compile researcher subgraph for parallel execution by supervisor
 researcher_subgraph = researcher_builder.compile()
+
+print(f'draw researcher_subgraph graph')
+researcher_subgraph.get_graph().draw_mermaid_png(output_file_path='./structure/researcher_subgraph.png')
+print(f'draw researcher_subgraph graph done')
 
 async def final_report_generation(state: AgentState, config: RunnableConfig):
     """Generate the final comprehensive research report with retry logic for token limits.
@@ -739,7 +758,16 @@ async def final_report_generation(state: AgentState, config: RunnableConfig):
             )
             
             # Generate the final report
-            writer_model = get_configured_model(writer_model_config)
+            writer_model = get_configured_model(writer_model_config).with_retry(
+                stop_after_attempt=configurable.max_structured_output_retries,
+                retry_if_exception_type=(RateLimitError,),
+                exponential_jitter_params={
+                    "initial": 30,
+                    "max": 60,
+                    "exp_base": 2,
+                    "jitter": 5
+                }
+            )
             final_report = await writer_model.ainvoke([
                 HumanMessage(content=final_report_prompt)
             ])
@@ -810,3 +838,7 @@ deep_researcher_builder.add_edge("final_report_generation", END)                
 
 # Compile the complete deep researcher workflow
 deep_researcher = deep_researcher_builder.compile()
+
+
+print(f'start to draw deep_researcher graph')
+deep_researcher.get_graph().draw_mermaid_png(output_file_path='./structure/deep_researcher.png')

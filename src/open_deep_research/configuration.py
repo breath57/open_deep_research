@@ -41,12 +41,26 @@ class Configuration(BaseModel):
     """Main configuration class for the Deep Research agent."""
     
     # General Configuration
+    language: str = Field(
+        default="zh",
+        metadata={
+            "x_oap_ui_config": {
+                "type": "select",
+                "default": "zh",
+                "description": "Language for prompts and interactions",
+                "options": [
+                    {"label": "中文", "value": "zh"},
+                    {"label": "English", "value": "en"}
+                ]
+            }
+        }
+    )
     max_structured_output_retries: int = Field(
-        default=3,
+        default=5,
         metadata={
             "x_oap_ui_config": {
                 "type": "number",
-                "default": 3,
+                "default": 5,
                 "min": 1,
                 "max": 10,
                 "description": "Maximum number of retries for structured output calls from models"
@@ -314,6 +328,9 @@ class Configuration(BaseModel):
         elif field_name == "search_api":
             api_name = yaml_config.search.default_api
             return SearchAPI(api_name) if api_name else None
+        # 语言配置
+        elif field_name == "language":
+            return getattr(yaml_config, "language", None)
         
         return None
     
