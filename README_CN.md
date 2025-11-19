@@ -52,6 +52,35 @@ uvx --refresh --from "langgraph-cli[inmem]" --with-editable . --python 3.11 lang
 - 🎨 Studio UI: https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024
 - 📚 API Docs: http://127.0.0.1:2024/docs
 
+## 🌐 多语言支持
+
+Open Deep Research 现已支持多语言提示词！你可以选择使用**中文**或**英文**进行研究。
+
+### 配置为中文
+
+编辑 `config.yaml` 文件，添加或修改 `language` 配置：
+
+```yaml
+# 语言配置
+language: "zh"  # 使用中文
+```
+
+或者在 `.env` 文件中设置环境变量：
+
+```bash
+OPEN_DEEP_RESEARCH_LANGUAGE=zh
+```
+
+### 配置为英文（默认）
+
+```yaml
+language: "en"  # 使用英文
+```
+
+配置语言后，所有的提示词和系统指令都会使用相应的语言，让研究代理能够更好地理解和处理你的中文请求。
+
+**详细说明**：查看 [多语言支持文档](./MULTILINGUAL_README.md) 和 [I18N_GUIDE.md](./I18N_GUIDE.md)
+
 ## ⚙️ 配置说明
 
 ### 配置文件结构
