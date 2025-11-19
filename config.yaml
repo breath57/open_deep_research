@@ -40,6 +40,11 @@ providers:
 # 默认提供商（siliconflow 适合国内使用）
 default_provider: "siliconflow"
 
+# 语言配置
+# 可选值: "en" (英文) 或 "zh" (中文)
+# 也可以通过环境变量 OPEN_DEEP_RESEARCH_LANGUAGE 设置
+language: "zh"
+
 # 不同场景的模型配置
 scenarios:
   # 摘要总结场景 - 用于总结搜索结果和网页内容
@@ -130,7 +135,7 @@ profiles:
   performance:
     summarization:
       provider: "siliconflow"
-      model: "qwen_plus"
+      model: "deepseek_v3"
       max_tokens: 8192
     research:
       provider: "siliconflow"
